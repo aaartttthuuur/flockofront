@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Flocko Wars</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&display=swap">
+<style>
+:root{--bg:#eef4f7;--fg:#12303f;--panel:#fff;--line:#bcd0da;--accent:#1d6fa5;--water:#bcd9e6;--land:#f6f9fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1a24;--fg:#e3eff5;--panel:#12283a;--line:#26485e;--accent:#5bb4ea;--water:#0d2636;--land:#46606f}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:"Bricolage Grotesque",system-ui,sans-serif;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+.hide{display:none!important}
+button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}
+button.alt{background:transparent;color:var(--fg);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+input[type=text]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);width:100%}
+.page{max-width:640px;margin:0 auto;padding:28px 16px}
+h1{font-size:2.2rem;margin:0 0 4px}h2{font-size:1.1rem;margin:22px 0 6px}
+.sub{opacity:.75;margin:0 0 16px}
+.card{display:flex;align-items:center;gap:12px;padding:14px;margin:8px 0;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.card .t{flex:1}.card small{opacity:.7;display:block}
+.row2{display:flex;gap:8px;margin:8px 0}.row2 input{flex:1}
+#plist{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.chip{padding:4px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:.9rem}
+#err{color:#c0392b;min-height:1.3em}
+#game{height:100%;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:1.15rem;margin:0}
+.ctl{display:flex;align-items:center;gap:8px;margin-left:auto}
+input[type=range]{accent-color:var(--accent);width:130px}
+main{flex:1;display:flex;min-height:0}
+#wrap{flex:1;min-width:0;position:relative}
+#toast{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:6px 12px;border-radius:8px;z-index:6;max-width:90%}
+#menu{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px}
+#menu button{text-align:left}#menu button:disabled{opacity:.45;cursor:not-allowed}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+aside{width:210px;padding:12px;background:var(--panel);border-left:1px solid var(--line);overflow:auto}
+aside h2{margin:0 0 8px}
+.row{display:flex;align-items:center;gap:6px;margin:4px 0;font-size:.88rem}
+.row .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.dead{opacity:.4;text-decoration:line-through}.row.me{font-weight:700}
+.sw{width:12px;height:12px;border-radius:50%;flex:none}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,15,22,.7)}
+#msg div{background:var(--panel);padding:24px 32px;border-radius:10px;text-align:center}
+@media (max-width:700px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line);max-height:32%}}
+</style>
+</head>
+<body>
+<section id="lobby" class="page">
+<h1>Flocko Wars</h1>
+<p class="sub">Conquiers le monde avant tes adversaires.</p>
+<label for="pseudo">Ton pseudo</label>
+<input id="pseudo" type="text" maxlength="16" placeholder="Ex. Arthur" autocomplete="off">
+<h2>Parties publiques</h2>
+<div id="pub"><p class="sub">Connexion au serveur…</p></div>
+<h2>Jouer autrement</h2>
+<div class="card"><div class="t"><b>Solo</b><small>Toi contre 19 bots, départ immédiat</small></div><button id="solo">Lancer</button></div>
+<div class="card"><div class="t"><b>Partie privée</b><small>Crée un salon et partage le code à tes amis</small></div><button id="create">Créer</button></div>
+<div class="row2"><input id="code" type="text" maxlength="4" placeholder="Code (4 lettres)" autocomplete="off"><button class="alt" id="joinc">Rejoindre</button></div>
+<p id="err" role="alert"></p>
+</section>
+
+<section id="wait" class="page hide">
+<h1 id="wname">Salle d’attente</h1>
+<p class="sub"><span id="wc">0</span> / <span id="wmax">0</span> joueurs · <span id="wcode"></span><span id="wtimer"></span></p>
+<div id="plist"></div>
+<p class="sub">Les places vides seront remplies par des bots au lancement.</p>
+<button id="go" class="hide">Lancer la partie</button> <button class="alt" id="leave">Quitter</button>
+</section>
+
+<section id="game" class="hide">
+<header>
+<h1>Flocko Wars</h1><span id="st"></span>
+<span>Troupes <b id="tr">0</b></span><span>Travailleurs <b id="wk">0</b></span><span>Or <b id="gd">0</b></span><span>Pop. <b id="pp">0</b></span><span>Territoire <b id="ti">0</b> %</span>
+<label class="ctl">Force d’attaque <input id="ratio" type="range" min="5" max="100" value="40"><b id="rv">40 %</b></label>
+<label class="ctl">Troupes / travailleurs <input id="tw" type="range" min="0" max="100" value="50"><b id="twv">50 %</b></label>
+<button class="alt" id="boat" title="Raccourci : B">Bateau</button>
+<button class="alt" id="quit">Quitter</button>
+</header>
+<main><div id="wrap"><canvas id="c" aria-label="Carte du monde"></canvas><div id="menu" class="hide"></div><div id="toast" class="hide" role="status"></div></div><aside><h2>Classement</h2><div id="lb"></div></aside></main>
+<div id="msg" class="hide"><div><h2 id="mt"></h2><button id="again">Retour au salon</button></div></div>
+</section>
+
+<script>
+const $=id=>document.getElementById(id),esc=s=>s.replace(/[<>&"]/g,'');
+let deep,ships=[],boatMode=false,tt,structs=new Map(),costs=[120,150,100,200,250],coast,myGold=0,rel,ws,MAP,W,H,N,land,own,off,octx,img,rgb=[],names=[],stats=[],you=0,phase='',left=0,prot=0,dirty=true,view={s:1,x:0,y:0},cache={};
+const SH=[1,.9,.76],hsl=(h,s,l)=>{s/=100;l/=100;const f=n=>{const k=(n+h/30)%12,a=s*Math.min(l,1-l);return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1))))};return[f(0),f(8),f(4)]};
+const css=v=>{const c=getComputedStyle(document.documentElement).getPropertyValue(v).trim();return[1,3,5].map(i=>parseInt(c.slice(i,i+2),16))};
+const colorOf=id=>rgb[id]||(rgb[id]=hsl(id===you?205:(id*137.5)%360,65,id===you?45:52));
+function show(s){['lobby','wait','game'].forEach(i=>$(i).classList.toggle('hide',i!==s))}
+function paint(k,w,l){const o=own[k],c=!land[k]?w:o?colorOf(o):l,i=k*4,d=img.data;const f=land[k]?SH[rel[k]]:(deep[k]?.8:1);d[i]=c[0]*f;d[i+1]=c[1]*f;d[i+2]=c[2]*f;d[i+3]=255}
+function paintAll(){if(!img)return;const w=css('--water'),l=css('--land');for(let k=0;k<N;k++)paint(k,w,l);dirty=true}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>setTimeout(paintAll,50));
+
+async function boot(){
+ MAP=await (await fetch('map.json')).json();W=MAP.w;H=MAP.h;N=W*H;const b=Uint8Array.from(atob(MAP.data),c=>c.charCodeAt(0));
+ land=new Uint8Array(N);for(let k=0;k<N;k++)land[k]=(b[k>>3]>>(k&7))&1;deep=new Uint8Array(N);{const d=new Uint8Array(N).fill(255),q=[];for(let k=0;k<N;k++)if(land[k]){d[k]=0;q.push(k)}for(let h=0;h<q.length;h++){const k=q[h],x=k%W;for(const j of[x>0?k-1:-1,x<W-1?k+1:-1,k>=W?k-W:-1,k<N-W?k+W:-1])if(j>=0&&d[j]===255){d[j]=d[k]+1;q.push(j)}}for(let k=0;k<N;k++)deep[k]=!land[k]&&d[k]>=4?1:0}
+ own=new Uint8Array(N);const rb=Uint8Array.from(atob(MAP.rel),c=>c.charCodeAt(0));rel=new Uint8Array(N);for(let k=0;k<N;k++)rel[k]=(rb[k>>2]>>((k&3)*2))&3;
+ coast=new Uint8Array(N);for(let k=0;k<N;k++){const x=k%W;coast[k]=land[k]&&((x>0&&!land[k-1])||(x<W-1&&!land[k+1])||(k>=W&&!land[k-W])||(k<N-W&&!land[k+W]))?1:0}
+ off=document.createElement('canvas');off.width=W;off.height=H;octx=off.getContext('2d');img=octx.createImageData(W,H);paintAll();
+ try{$('pseudo').value=localStorage.getItem('fw_pseudo')||''}catch(e){}
+ connect();requestAnimationFrame(frame)}
+function connect(){
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);ws.binaryType='arraybuffer';
+ ws.onopen=()=>send({t:'hello',name:name()});
+ ws.onclose=()=>{$('pub').innerHTML='<p class="sub">Connexion perdue. Nouvelle tentative…</p>';show('lobby');setTimeout(connect,2000)};
+ ws.onmessage=e=>{if(typeof e.data!=='string')return bin(new Uint8Array(e.data));msg(JSON.parse(e.data))}}
+const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+const name=()=>{const n=esc($('pseudo').value.trim()).slice(0,16)||'Joueur';try{localStorage.setItem('fw_pseudo',n)}catch(e){}return n};
+const act=(o)=>{send({t:'hello',name:name()});$('err').textContent='';send(o)};
+document.querySelectorAll('#pub').forEach(p=>p.onclick=e=>{const b=e.target.closest('[data-id]');if(b)act({t:'join',id:+b.dataset.id})});
+$('solo').onclick=()=>act({t:'solo',size:20});$('create').onclick=()=>act({t:'create',size:20});
+$('joinc').onclick=()=>act({t:'code',code:$('code').value});$('go').onclick=()=>send({t:'go'});
+$('leave').onclick=()=>{send({t:'leave'});show('lobby')};
+$('quit').onclick=$('again').onclick=()=>{send({t:'leave'});phase='';$('msg').classList.add('hide');show('lobby')};
+$('pseudo').onchange=()=>send({t:'hello',name:name()});$('tw').oninput=e=>{$('twv').textContent=e.target.value+' %';send({t:'ratio',v:e.target.value/100})};$('ratio').oninput=e=>$('rv').textContent=e.target.value+' %';
+
+function msg(m){
+ if(m.t==='lobbies'&&!$('lobby').classList.contains('hide'))$('pub').innerHTML=m.list.map(r=>`<div class="card"><div class="t"><b>${esc(r.name)}</b><small>${r.n} / ${r.max} joueurs${r.in!==null?' · départ dans '+r.in+' s':''}</small></div><button data-id="${r.id}">Rejoindre</button></div>`).join('');
+ else if(m.t==='room'){show('wait');$('wname').textContent=m.name;$('wc').textContent=m.players.length;$('wmax').textContent=m.max;
+  $('wcode').textContent=m.code?'Code : '+m.code:'';$('wtimer').textContent=m.in!==null?' · départ dans '+m.in+' s':'';
+  $('plist').innerHTML=m.players.map(p=>`<span class="chip">${esc(p)}</span>`).join('');$('go').classList.toggle('hide',!(m.host&&m.code))}
+ else if(m.t==='err'){$('err').textContent=m.msg;toast(m.msg)}
+ else if(m.t==='note')toast(m.msg)
+ else if(m.t==='ships'){ships=m.s;dirty=true}
+ else if(m.t==='start'){you=m.you;names=[];rgb=[];stats=[];structs.clear();ships=[];menu(0);m.players.forEach(p=>names[p.id]=p.name);own.fill(0);paintAll();phase='spawn';left=m.left/10;
+  $('tw').value=50;$('twv').textContent='50 %';show('game');$('msg').classList.add('hide');fit();view.t=Date.now()}
+ else if(m.t==='phase'){phase=m.phase;prot=Date.now()+(m.prot||0)*1000;$('st').textContent=''}
+ else if(m.t==='stats'){stats=m.p;hud()}
+ else if(m.t==='costs')costs=m.c
+ else if(m.t==='sd'){structs=new Map(m.s.map(s=>[s[0],[s[1],s[2]]]));dirty=true}
+ else if(m.t==='dead')$('st').textContent='Tu es éliminé, tu observes la partie.'
+ else if(m.t==='over'){phase='over';$('mt').textContent=m.winner===you?'Victoire !':'Partie terminée : '+esc(names[m.winner]||'personne')+' gagne';$('msg').classList.remove('hide')}}
+function bin(b){const w=css('--water'),l=css('--land');
+ if(b[0]===2){own.set(b.subarray(1,1+N));paintAll()}
+ else if(b[0]===1){const v=new DataView(b.buffer,b.byteOffset);for(let i=1;i+2<b.length;i+=3){const k=v.getUint16(i,true);own[k]=b[i+2];paint(k,w,l)}dirty=true}}
+function hud(){const total=MAP.land,me=stats.find(s=>s[0]===you);
+ if(me){$('tr').textContent=me[1];$('wk').textContent=me[2];$('gd').textContent=me[3];myGold=me[3];$('pp').textContent=(me[1]+me[2])+' / '+me[6];$('ti').textContent=(me[4]/total*100).toFixed(1)}
+ const row=s=>`<div class="row${s[5]?'':' dead'}${s[0]===you?' me':''}"><span class="sw" style="background:rgb(${colorOf(s[0])})"></span><span class="n">${esc(names[s[0]]||'')}</span><span style="margin-left:auto">${(s[4]/total*100).toFixed(0)} %</span></div>`;
+ const so=[...stats].sort((a,b)=>b[4]-a[4]),top=so.slice(0,8);$('lb').innerHTML=top.map(row).join('')+(me&&!top.includes(me)?'<hr>'+row(me):'')}
+
+const cv=$('c'),ctx=cv.getContext('2d');
+function resize(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;if(!r.width)return false;if(cv.width!==(r.width*d|0)||cv.height!==(r.height*d|0)){cv.width=r.width*d|0;cv.height=r.height*d|0;dirty=true}return true}
+function fit(){resize();view.min=Math.min(cv.width/W,cv.height/H);view.s=view.min;view.x=(cv.width-W*view.s)/2;view.y=(cv.height-H*view.s)/2}
+addEventListener('resize',()=>{if(!$('game').classList.contains('hide'))fit()});
+function frame(){requestAnimationFrame(frame);if($('game').classList.contains('hide'))return;resize();
+ if(phase==='spawn'){const t=Math.max(0,left-(Date.now()-view.t)/1000);$('st').textContent='Choisis ton point de départ ('+Math.ceil(t)+' s)'}
+ if(phase==='play'&&Date.now()<prot)$('st').textContent='Protection de départ : '+Math.ceil((prot-Date.now())/1000)+' s';else if(phase==='play'&&$('st').textContent.startsWith('Protection'))$('st').textContent='';
+ if(!dirty)return;dirty=false;octx.putImageData(img,0,0);const w=css('--water');ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=`rgb(${w})`;ctx.fillRect(0,0,cv.width,cv.height);
+ ctx.imageSmoothingEnabled=false;ctx.setTransform(view.s,0,0,view.s,view.x,view.y);ctx.drawImage(off,0,0);drawStructs();drawShips()}
+function toast(msg){clearTimeout(tt);$('toast').textContent=msg;$('toast').classList.remove('hide');tt=setTimeout(()=>$('toast').classList.add('hide'),3500)}
+function borders(t){for(let k=0;k<N;k++)if(own[k]===t){const x=k%W;if((x>0&&own[k-1]===you)||(x<W-1&&own[k+1]===you)||(k>=W&&own[k-W]===you)||(k<N-W&&own[k+W]===you))return true}return false}
+function drawShips(){ctx.setTransform(1,0,0,1,0,0);const r=Math.max(2.5,view.s*.55);ctx.lineWidth=1.2;
+ for(const[,ty,ow,k]of ships){const x=view.x+((k%W)+.5)*view.s,y=view.y+(((k/W)|0)+.5)*view.s;if(x<-20||y<-20||x>cv.width+20||y>cv.height+20)continue;
+  ctx.fillStyle=ty===2?'#f2c94c':`rgb(${colorOf(ow)})`;ctx.strokeStyle=ty===2?`rgb(${colorOf(ow)})`:'#fff';ctx.beginPath();
+  if(ty===0)ctx.rect(x-r,y-r*.7,2*r,1.4*r);else if(ty===1){ctx.moveTo(x,y-r*1.5);ctx.lineTo(x+r*1.1,y+r);ctx.lineTo(x-r*1.1,y+r)}else ctx.arc(x,y,r*.8,0,7);ctx.closePath();ctx.fill();ctx.stroke()}}
+const NAMES_S=['Ville','Port','Poste de défense','Usine'];
+function drawStructs(){ctx.setTransform(1,0,0,1,0,0);const sx=k=>view.x+((k%W)+.5)*view.s,sy=k=>view.y+(((k/W)|0)+.5)*view.s,r=Math.max(3.5,view.s*.9*(devicePixelRatio||1)/(devicePixelRatio||1));
+ const all=[...structs.entries()];ctx.lineWidth=1;ctx.strokeStyle='rgba(255,255,255,.55)';ctx.beginPath();
+ for(const[k,s]of all)if(s[0]===3)for(const[j,o]of all)if(o[0]!==3&&o[1]===s[1]&&Math.hypot(j%W-k%W,((j/W)|0)-((k/W)|0))<=30){ctx.moveTo(sx(k),sy(k));ctx.lineTo(sx(j),sy(j))}ctx.stroke();
+ for(const[k,s]of all){const x=sx(k),y=sy(k);if(x<-20||y<-20||x>cv.width+20||y>cv.height+20)continue;ctx.fillStyle=`rgb(${colorOf(s[1])})`;ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
+  if(s[0]===0)ctx.rect(x-r,y-r,2*r,2*r);else if(s[0]===1){ctx.moveTo(x,y-r*1.2);ctx.lineTo(x+r*1.2,y);ctx.lineTo(x,y+r*1.2);ctx.lineTo(x-r*1.2,y)}
+  else if(s[0]===2){ctx.moveTo(x,y-r*1.2);ctx.lineTo(x+r*1.1,y+r);ctx.lineTo(x-r*1.1,y+r)}else ctx.arc(x,y,r,0,7);ctx.closePath();ctx.fill();ctx.stroke()}}
+function menu(k,cx,cy){const m=$('menu');if(!k){m.classList.add('hide');return}
+ m.innerHTML=NAMES_S.map((n,i)=>`<button data-t="${i}" ${(myGold<costs[i]||structs.has(k)||(i===1&&!coast[k]))?'disabled':''}>${n} · ${costs[i]} or${i===1&&!coast[k]?' (côte)':''}</button>`).join('')+((structs.get(k)||[])[0]===1&&(structs.get(k)||[])[1]===you?`<button data-t="4" ${myGold<costs[4]?'disabled':''}>Navire de guerre · ${costs[4]} or</button>`:'');
+ const r=$('wrap').getBoundingClientRect();m.style.left=Math.min(cx-r.left,r.width-190)+'px';m.style.top=Math.min(cy-r.top,r.height-170)+'px';m.classList.remove('hide');
+ m.onclick=e=>{const b=e.target.closest('button');if(b&&!b.disabled){send(+b.dataset.t===4?{t:'warship',k}:{t:'build',type:+b.dataset.t,k});menu(0)}}}
+function zoom(f,cx,cy){const s=Math.min(view.min*14,Math.max(view.min*.8,view.s*f)),r=s/view.s;view.x=cx-(cx-view.x)*r;view.y=cy-(cy-view.y)*r;view.s=s;dirty=true}
+const ptr=new Map();let moved=0,pd=0;
+cv.addEventListener('wheel',e=>{e.preventDefault();const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;zoom(e.deltaY<0?1.2:1/1.2,(e.clientX-r.left)*d,(e.clientY-r.top)*d)},{passive:false});
+cv.addEventListener('pointerdown',e=>{menu(0);cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);moved=0;pd=0});
+cv.addEventListener('pointermove',e=>{const p=ptr.get(e.pointerId);if(!p)return;const d=devicePixelRatio||1;
+ if(ptr.size===1){view.x+=(e.clientX-p[0])*d;view.y+=(e.clientY-p[1])*d;moved+=Math.abs(e.clientX-p[0])+Math.abs(e.clientY-p[1]);dirty=true}
+ ptr.set(e.pointerId,[e.clientX,e.clientY]);
+ if(ptr.size===2){const[a,b]=[...ptr.values()],dist=Math.hypot(a[0]-b[0],a[1]-b[1]),r=cv.getBoundingClientRect();if(pd)zoom(dist/pd,((a[0]+b[0])/2-r.left)*d,((a[1]+b[1])/2-r.top)*d);pd=dist;moved=99}});
+cv.addEventListener('pointerup',e=>{const was=ptr.size===1&&moved<6;ptr.delete(e.pointerId);if(!was)return;
+ const r=cv.getBoundingClientRect(),d=devicePixelRatio||1,x=Math.floor(((e.clientX-r.left)*d-view.x)/view.s),y=Math.floor(((e.clientY-r.top)*d-view.y)/view.s);
+ if(x<0||x>=W||y<0||y>=H)return;const k=y*W+x;if(!land[k])return;
+ if(phase==='spawn')send({t:'spawn',k});else if(phase==='play'&&own[k]===you)menu(k,e.clientX,e.clientY);else if(phase==='play'){const t=own[k];if(boatMode||(t>0&&!borders(t))){send({t:'boat',k,ratio:$('ratio').value/100});if(boatMode)$('boat').click()}else send({t:'attack',target:t,ratio:$('ratio').value/100})}});
+cv.addEventListener('pointercancel',e=>ptr.delete(e.pointerId));
+$('boat').onclick=()=>{boatMode=!boatMode;$('boat').style.background=boatMode?'var(--accent)':'';$('boat').style.color=boatMode?'#fff':''};
+addEventListener('keydown',e=>{if((e.key==='b'||e.key==='B')&&e.target.tagName!=='INPUT'&&!$('game').classList.contains('hide'))$('boat').click()});
+boot();
+</script>
+</body>
+</html>
