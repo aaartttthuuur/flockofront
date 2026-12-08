@@ -6,7 +6,7 @@ const land=new Uint8Array(N);let LAND=0;for(let k=0;k<N;k++){land[k]=(bits[k>>3]
 const rb=Buffer.from(M.rel,'base64'),rel=new Uint8Array(N);for(let k=0;k<N;k++)rel[k]=(rb[k>>2]>>((k&3)*2))&3;
 const TERR=[{sp:1,cost:1},{sp:1.7,cost:1.5},{sp:3,cost:2.5}],PROT=300;
 const maxPop=p=>2000+p.tiles*40+p.n[0]*1500;
-const BASE=[120,150,100,200,250],RAIL=30,POST=8;
+const BASE=[120,150,100,200,250],ALLY=3000,REQ=300,TRAITOR=3000,RAIL=30,POST=8;
 const nb=k=>{const x=k%W,r=[];if(x>0)r.push(k-1);if(x<W-1)r.push(k+1);if(k>=W)r.push(k-W);if(k<N-W)r.push(k+W);return r};
 const coast=new Uint8Array(N);for(let k=0;k<N;k++)coast[k]=land[k]&&nb(k).some(j=>!land[j])?1:0;
 const DX=[1,-1,0,0,1,1,-1,-1],DY=[0,0,1,-1,1,-1,1,-1],wc=new Int16Array(N).fill(-1),vis=new Int32Array(N),prv=new Int32Array(N),qq=new Int32Array(N),wsz=[],wkc=new Int32Array(N).fill(-2),rc=new Map();let stamp=0;
@@ -21,11 +21,12 @@ const cheb=(a,b)=>Math.max(Math.abs(a%W-b%W),Math.abs((a/W|0)-(b/W|0)));
 const A1=['Givre','Blizzard','Aurore','Cristal','Neo','Tundra','Polaire','Zephyr','Nova','Alpha','Brume','Eclat'],A2=['Loup','Renard','Ours','Faucon','Lynx','Hibou','Yeti','Cerf','Orque','Morse'];
 const MODES={duel:['Monde · Duel',8],rapide:['Monde · Partie rapide',20],grande:['Monde · Grande bataille',40]};
 const rooms=new Map();let nextId=1;
+const chatClean=s=>String(s||'').replace(/[<>&"`\u0000-\u001f]/g,'').trim().slice(0,80);
 const clean=s=>String(s||'').replace(/[<>&"'`]/g,'').trim().slice(0,16);
 const send=(ws,o)=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
 
 class Room{
- constructor(name,size,pub,code){this.id=nextId++;this.name=name;this.size=size;this.pub=pub;this.code=code;this.phase='lobby';this.clients=new Set();this.host=null;this.startAt=0;this.created=Date.now();this.sm=new Map();this.ships=[];this.sid=0}
+ constructor(name,size,pub,code){this.id=nextId++;this.name=name;this.size=size;this.pub=pub;this.code=code;this.phase='lobby';this.clients=new Set();this.host=null;this.startAt=0;this.created=Date.now();this.sm=new Map();this.ships=[];this.sid=0;this.al=new Map();this.rq=[]}
  humans(){return[...this.clients]}
  add(ws){this.clients.add(ws);ws.room=this;if(!this.host)this.host=ws;if(this.pub&&!this.startAt)this.startAt=Date.now()+25000;if(this.clients.size>=this.size)this.startAt=Date.now()+500}
  remove(ws){this.clients.delete(ws);ws.room=null;
@@ -33,8 +34,8 @@ class Room{
   else{const p=this.P.find(p=>p&&p.ws===ws);if(p){p.ws=null;p.human=false}if(![...this.clients].length)this.destroy()}}
  destroy(){clearInterval(this.timer);rooms.delete(this.id);if(this.pub)ensurePublic()}
  begin(){
-  this.phase='spawn';this.left=150;const used=new Set(),hs=this.humans();this.P=[null];this.sm=new Map();this.ships=[];this.sid=0;this.own=new Uint8Array(N);this.attacks=[];this.ch=[];this.tick=0;
-  hs.forEach(ws=>{used.add(ws.name);this.P.push(mk(this.P.length,ws.name,true,ws))});
+  this.phase='spawn';this.left=150;const used=new Set(),hs=this.humans();this.P=[null];this.sm=new Map();this.ships=[];this.sid=0;this.al=new Map();this.rq=[];this.own=new Uint8Array(N);this.attacks=[];this.ch=[];this.tick=0;
+  hs.forEach(ws=>{ws.muted=new Set();used.add(ws.name);this.P.push(mk(this.P.length,ws.name,true,ws))});
   while(this.P.length-1<Math.max(this.size,2)){let n;do{n=A2[Math.random()*A2.length|0]+A1[Math.random()*A1.length|0]+(Math.random()<.4?(Math.random()*99|0):'')}while(used.has(n));used.add(n);this.P.push(mk(this.P.length,n,false,null))}
   for(let i=hs.length+1;i<this.P.length;i++){let t=0,s;do{s=Math.random()*N|0;t++}while((!land[s]||this.near(s,12))&&t<8000);this.claim(i,s)}
   if(this.pub)ensurePublic();
@@ -60,6 +61,7 @@ class Room{
  jb(o){const s=JSON.stringify(o);for(const ws of this.clients)if(ws.readyState===1)ws.send(s)}
  launch(p,t,ratio){
   if(!p.alive||this.phase!=='play'||this.tick<p.cd||p.troops<10||!(ratio>=.05&&ratio<=1)||!Number.isInteger(t)||t<0||t>=this.P.length||t===p.id||(t&&!this.P[t].alive))return false;
+  if(t&&this.allied(p.id,t)){send(p.ws,{t:'err',msg:'Tu ne peux pas attaquer un allié. Romps l’alliance d’abord.'});return false}
   if(t&&this.tick-this.t0<PROT){send(p.ws,{t:'err',msg:'Protection de départ : pas d’attaque entre joueurs pendant 30 s.'});return false}
   p.cd=this.tick+3;let amt=p.troops*ratio,at=this.attacks.find(a=>a.p===p&&a.t===t);if(amt<5)return false;
   if(!at){if(this.attacks.filter(a=>a.p===p).length>=4)return false;const fr=this.frontier(p.id,t);if(!fr.length){send(p.ws,{t:'err',msg:'Cette cible n’est pas à ta frontière.'});return false}at={p,t,troops:0,fr,rescan:false}}
@@ -77,16 +79,51 @@ class Room{
   if(this.ch.length){const n=this.ch.length/2,b=Buffer.alloc(1+3*n);b[0]=1;for(let i=0;i<n;i++){b.writeUInt16LE(this.ch[2*i],1+3*i);b[3+3*i]=this.ch[2*i+1]}this.bcast(b);this.ch=[]}
   if(this.tick%2===0){const has=this.ships.length>0;if(has||this.shipsOn){this.jb({t:'ships',s:this.ships.map(x=>[x.id,x.type,x.owner,x.k])});this.shipsOn=has}}
   if(this.sdirty){this.sdirty=false;this.jb({t:'sd',s:[...this.sm.values()].map(s=>[s.k,s.type,s.owner])})}
+  if(this.tick%10===0)for(const p of this.P.slice(1))if(p.ws)send(p.ws,{t:'dip',al:this.allies(p).map(a=>[a[0],Math.max(0,Math.ceil((a[1]-this.tick)/10))]),inc:this.rq.filter(r=>r.to===p.id).map(r=>r.from),out:this.rq.filter(r=>r.from===p.id).map(r=>r.to)});
   if(this.tick%5===0)for(const p of this.P.slice(1))if(p.ws)send(p.ws,{t:'costs',c:[0,1,2,3,4].map(i=>this.cost(p,i))});
-  if(++this.tick%5===0)this.jb({t:'stats',p:this.P.slice(1).map(p=>[p.id,p.troops|0,p.workers|0,p.gold|0,p.tiles,p.alive?1:0,maxPop(p)])})}
+  if(++this.tick%5===0)this.jb({t:'stats',p:this.P.slice(1).map(p=>[p.id,p.troops|0,p.workers|0,p.gold|0,p.tiles,p.alive?1:0,maxPop(p),p.traitorUntil>this.tick?1:0,p.betray])})}
 
+
+ akey(a,b){return a<b?a+'-'+b:b+'-'+a}
+ allied(a,b){return !!a&&!!b&&this.al.has(this.akey(a,b))}
+ allies(p){const r=[];for(const[k,u]of this.al){const[a,b]=k.split('-').map(Number);if(a===p.id)r.push([b,u]);else if(b===p.id)r.push([a,u])}return r}
+ ev(m){this.jb({t:'ev',msg:m})}
+ sendAll(m,from){const j=JSON.stringify(m);for(const ws of this.clients)if(ws.readyState===1&&!(ws.muted&&ws.muted.has(from)))ws.send(j)}
+ makeAlliance(a,b){this.al.set(this.akey(a,b),this.tick+ALLY);this.rq=this.rq.filter(r=>!((r.from===a&&r.to===b)||(r.from===b&&r.to===a)));
+  this.attacks=this.attacks.filter(x=>{if((x.p.id===a&&x.t===b)||(x.p.id===b&&x.t===a)){x.p.troops+=x.troops;return false}return true});
+  this.ev('🤝 '+this.P[a].name+' et '+this.P[b].name+' sont alliés')}
+ botAccept(b,asker){return asker.traitorUntil<=this.tick&&asker.betray<2&&this.allies(b).length<3&&Math.random()<.6}
+ expire(){for(const[k,u]of [...this.al]){if(u>this.tick)continue;this.al.delete(k);const[a,b]=k.split('-').map(Number);this.note(this.P[a],'Ton alliance avec '+this.P[b].name+' est terminée.');this.note(this.P[b],'Ton alliance avec '+this.P[a].name+' est terminée.')}
+  this.rq=this.rq.filter(r=>r.until>this.tick&&this.P[r.from].alive&&this.P[r.to].alive)}
+ botDip(p){const r=Math.random();
+  if(r<.08){const o=this.owners(p).filter(t=>t&&this.P[t].alive&&!this.allied(p.id,t)&&this.P[t].traitorUntil<=this.tick);if(o.length)this.dip(p,{t:'ally',to:o[Math.random()*o.length|0]})}
+  else if(r<.09){const a=this.allies(p);if(a.length){const id=a[Math.random()*a.length|0][0];if(this.P[id].troops<p.troops*.5)this.dip(p,{t:'break',to:id})}}}
+ dip(p,m){const T=m.t,err=x=>{send(p.ws,{t:'err',msg:x})};
+  if(T==='chat'||T==='emoji'){if(this.tick<p.ccd)return;
+   if(T==='chat'){const x=chatClean(m.text);if(!x)return;p.ccd=this.tick+30;this.sendAll({t:'chat',from:p.id,text:x},p.id)}
+   else{const e=m.e|0;if(!(e>=0&&e<12))return;p.ccd=this.tick+20;this.sendAll({t:'emoji',from:p.id,e},p.id)}return}
+  if(this.phase!=='play'||!p.alive)return;
+  if(T==='ally'){const o=this.P[m.to|0];if(!o||!o.alive||o===p||this.tick<p.dcd)return;p.dcd=this.tick+20;
+   if(this.allied(p.id,o.id))return err('Vous êtes déjà alliés.');
+   if(this.allies(p).length>=3||this.allies(o).length>=3)return err('3 alliances au maximum par joueur.');
+   if(this.rq.some(r=>r.from===p.id&&r.to===o.id))return;
+   if(this.rq.some(r=>r.from===o.id&&r.to===p.id))return this.makeAlliance(p.id,o.id);
+   if(!o.human){if(this.botAccept(o,p))this.makeAlliance(p.id,o.id);else this.note(p,o.name+' refuse l’alliance.');return}
+   this.rq.push({from:p.id,to:o.id,until:this.tick+REQ});this.note(o,p.name+' te propose une alliance.');this.note(p,'Demande envoyée à '+o.name+'.')}
+  else if(T==='allyReply'){const i=this.rq.findIndex(r=>r.from===(m.from|0)&&r.to===p.id);if(i<0)return;const r=this.rq.splice(i,1)[0],o=this.P[r.from];if(!o||!o.alive)return;
+   if(m.accept){if(this.allies(p).length>=3||this.allies(o).length>=3)return err('3 alliances au maximum par joueur.');this.makeAlliance(p.id,o.id)}else this.note(o,p.name+' refuse l’alliance.')}
+  else if(T==='break'){const o=this.P[m.to|0];if(!o||!this.allied(p.id,o.id))return;this.al.delete(this.akey(p.id,o.id));p.traitorUntil=this.tick+TRAITOR;p.betray++;this.ev('⚠ '+p.name+' a trahi '+o.name+' !')}
+  else if(T==='gift'){const o=this.P[m.to|0],pct=+m.pct,k=m.kind==='gold'?'gold':m.kind==='troops'?'troops':null;
+   if(!o||!o.alive||!k||!this.allied(p.id,o.id)||!(pct>=.05&&pct<=1)||this.tick<p.gcd)return;const amt=Math.floor(p[k]*pct);if(amt<10)return err('Montant trop faible.');
+   p.gcd=this.tick+30;p[k]-=amt;o[k]+=amt;const u=k==='gold'?' or':' troupes';this.note(p,'Tu as donné '+amt+u+' à '+o.name+'.');this.note(o,p.name+' t’a donné '+amt+u+'.')}}
  note(p,msg){if(p)send(p.ws,{t:'note',msg})}
  landing(k,t){let best=-1,bd=1e9;const x0=k%W,y0=(k/W)|0;for(let dy=-8;dy<=8;dy++)for(let dx=-8;dx<=8;dx++){const x=x0+dx,y=y0+dy;if(x<0||x>=W||y<0||y>=H)continue;const j=y*W+x;
   if(land[j]&&coast[j]&&this.own[j]===t&&wkOf(j)>=0&&dx*dx+dy*dy<bd){bd=dx*dx+dy*dy;best=j}}return best}
  launchBoat(p,k,ratio){
   const e=m=>{send(p.ws,{t:'err',msg:m});return false};
   if(!p.alive||this.phase!=='play'||this.tick<p.cd||p.troops<10||!(ratio>=.05&&ratio<=1)||!Number.isInteger(k)||k<0||k>=N||!land[k]||this.own[k]===p.id)return false;
-  const t=this.own[k];if(t&&(!this.P[t].alive||this.tick-this.t0<PROT))return e('Protection de départ : pas d’attaque entre joueurs pendant 30 s.');
+  const t=this.own[k];if(t&&this.allied(p.id,t))return e('Tu ne peux pas attaquer un allié. Romps l’alliance d’abord.');
+  if(t&&(!this.P[t].alive||this.tick-this.t0<PROT))return e('Protection de départ : pas d’attaque entre joueurs pendant 30 s.');
   if(this.ships.filter(s=>s.owner===p.id&&s.type===0&&!s.dead).length>=3)return e('3 bateaux de troupes en mer au maximum.');
   const L=this.landing(k,t);if(L<0)return e('Aucune côte accessible près de cette cible.');const wL=wkOf(L);
   let port=null,pd=1e9;for(const s of this.sm.values())if(s.type===1&&s.owner===p.id){const w=wkOf(s.k);if(w>=0&&wc[w]===wc[wL]){const d=Math.hypot(s.k%W-L%W,(s.k/W|0)-(L/W|0));if(d<pd){pd=d;port=s}}}
@@ -101,7 +138,7 @@ class Room{
   p.gold-=c;p.bcd=this.tick+5;const w=wkOf(k);this.ships.push({id:++this.sid,type:1,owner:p.id,k:w,path:[],pi:0,hp:100,spd:2,home:w});return true}
  arrive(sh){const p=this.P[sh.owner];if(!p||!p.alive)return;const L=sh.target,t=this.own[L];
   if(t===p.id){p.troops+=sh.troops;return}
-  const tp=t?this.P[t]:null;if(tp&&!tp.alive){p.troops+=sh.troops;return}
+  const tp=t?this.P[t]:null;if(tp&&(!tp.alive||this.allied(p.id,t))){p.troops+=sh.troops;return}
   const dens=tp?tp.troops/Math.max(1,tp.tiles):0,cost=(t?2+dens*1.2:2.5)*TERR[rel[L]].cost*(t&&this.posted(L,t)?1.6:1)*2;
   if(sh.troops<cost){this.note(p,'Débarquement raté : trop peu de troupes.');return}
   sh.troops-=cost;if(tp)tp.troops=Math.max(0,tp.troops-dens*.6);this.set(L,p.id);
@@ -115,7 +152,7 @@ class Room{
   const c=[...this.sm.values()].filter(o=>o!==s&&o.type===1&&wkOf(o.k)>=0&&wc[wkOf(o.k)]===wc[a]&&cheb(o.k,s.k)>=10);if(!c.length)continue;
   const d=c[Math.random()*c.length|0],path=route(a,wkOf(d.k));if(!path||path.length<5)continue;
   this.ships.push({id:++this.sid,type:2,owner:s.owner,k:a,path,pi:0,dest:d.k,spd:3,hp:1})}}
- warAI(sh){let best=null,bd=99;for(const e of this.ships){if(e.dead||e.owner===sh.owner)continue;const d=cheb(e.k,sh.k);if(d<bd){bd=d;best=e}}
+ warAI(sh){let best=null,bd=99;for(const e of this.ships){if(e.dead||e.owner===sh.owner||this.allied(e.owner,sh.owner))continue;const d=cheb(e.k,sh.k);if(d<bd){bd=d;best=e}}
   if(best&&bd<=10){if(bd<=2){if(best.type!==1){best.dead=true;this.sunk(sh,best)}else if(this.tick%5===0){best.hp-=25;if(best.hp<=0){best.dead=true;this.sunk(sh,best)}}}
    else if(this.tick%6===0){const p=bfs(sh.k,best.k,1500);if(p){sh.path=p;sh.pi=0}}return}
   if(sh.pi>=sh.path.length&&this.tick%20===0)for(let i=0;i<6;i++){const x=(sh.home%W)+(Math.random()*41|0)-20,y=((sh.home/W)|0)+(Math.random()*41|0)-20;if(x<0||x>=W||y<0||y>=H)continue;
@@ -128,12 +165,13 @@ class Room{
   if(Math.random()<.4){if(p.gold>=this.cost(p,4)){const pt=[...this.sm.values()].find(s=>s.type===1&&s.owner===p.id);if(pt)this.buyWarship(p,pt.k)}return}
   for(let i=0;i<300;i++){const k=Math.random()*N|0;if(land[k]&&coast[k]&&this.own[k]!==p.id){this.launchBoat(p,k,.3);return}}}
  step(){
+  if(this.tick%10===0)this.expire();
   for(let i=1;i<this.P.length;i++){const p=this.P[i];if(!p.alive)continue;
    const tot=p.troops+p.workers,cap=maxPop(p);
    if(tot>cap){const f=1-.002;p.troops*=f;p.workers*=f}else{const g=Math.max(0,(2+tot*.003)*(1-tot/cap));p.troops+=g*p.ratio;p.workers+=g*(1-p.ratio)}
    const lim=tot*.003+1,mv=Math.max(-lim,Math.min(lim,(p.troops+p.workers)*p.ratio-p.troops)),m=Math.max(-p.troops,Math.min(p.workers,mv));p.troops+=m;p.workers-=m;
    p.gold+=p.workers*.004+p.gr;
-   if(!p.human&&--p.next<=0){p.next=20+Math.random()*30;this.botBuild(p);this.botSea(p);const o=this.owners(p);
+   if(!p.human&&--p.next<=0){p.next=20+Math.random()*30;this.botBuild(p);this.botSea(p);this.botDip(p);const o=this.owners(p);
     if(o.length){const t=o.includes(0)&&Math.random()<.6?0:o[Math.random()*o.length|0];if(!t||this.P[t].troops<p.troops*1.5)this.launch(p,t,.3+Math.random()*.3)}}}
   this.moveShips();
   for(const at of this.attacks.slice()){
@@ -147,11 +185,11 @@ class Room{
     at.troops-=cost;budget-=T.sp*(pd?1.5:1);if(tp)tp.troops=Math.max(0,tp.troops-dens*.6);this.set(k,p.id);at.rescan=false;
     for(const j of nb(k))if(land[j]&&this.own[j]===t)at.fr.push(j)}
    if(stop||at.troops<2){p.troops+=at.troops;this.attacks.splice(this.attacks.indexOf(at),1)}}
-  for(const p of this.P.slice(1))if(p.alive&&p.tiles<=0){p.alive=false;this.ships.forEach(x=>{if(x.owner===p.id)x.dead=true});this.attacks=this.attacks.filter(a=>{if(a.p===p||a.t===p.id){a.p.troops+=a.troops;return false}return true});send(p.ws,{t:'dead'})}
+  for(const p of this.P.slice(1))if(p.alive&&p.tiles<=0){p.alive=false;this.ships.forEach(x=>{if(x.owner===p.id)x.dead=true});for(const k of [...this.al.keys()])if(k.split('-').map(Number).includes(p.id))this.al.delete(k);this.rq=this.rq.filter(r=>r.from!==p.id&&r.to!==p.id);this.attacks=this.attacks.filter(a=>{if(a.p===p||a.t===p.id){a.p.troops+=a.troops;return false}return true});send(p.ws,{t:'dead'})}
   const top=this.P.slice(1).filter(p=>p.alive).sort((a,b)=>b.tiles-a.tiles)[0];
   if(!top||top.tiles/LAND>.6||this.P.slice(1).filter(p=>p.alive).length===1){this.phase='over';this.jb({t:'over',winner:top?top.id:0});clearInterval(this.timer);setTimeout(()=>{for(const ws of this.clients)ws.room=null;this.clients.clear();rooms.delete(this.id)},15000)}}
 }
-const mk=(id,name,human,ws)=>({id,name,human,ws,n:[0,0,0,0],gr:0,bcd:0,troops:250,workers:250,gold:0,ratio:.5,cd:0,tiles:0,alive:true,spawned:false,next:20+Math.random()*30});
+const mk=(id,name,human,ws)=>({id,name,human,ws,ccd:0,dcd:0,gcd:0,traitorUntil:0,betray:0,n:[0,0,0,0],gr:0,bcd:0,troops:250,workers:250,gold:0,ratio:.5,cd:0,tiles:0,alive:true,spawned:false,next:20+Math.random()*30});
 function ensurePublic(){for(const m in MODES)if(![...rooms.values()].some(r=>r.mode===m&&r.phase==='lobby')){const r=new Room(MODES[m][0],MODES[m][1],true);r.mode=m;rooms.set(r.id,r)}}
 ensurePublic();
 const code=()=>Math.random().toString(36).slice(2,6).toUpperCase();
@@ -169,6 +207,8 @@ wss.on('connection',ws=>{
   else if(m.t==='spawn'&&r&&r.phase==='spawn'){const p=r.P.find(p=>p&&p.ws===ws),k=m.k|0;
    if(p&&!p.spawned&&k>=0&&k<N&&land[k]&&!r.own[k]&&!r.near(k,6))r.claim(p.id,k);else send(ws,{t:'err',msg:'Emplacement invalide ou trop proche.'})}
   else if(m.t==='ratio'&&r&&r.P){const p=r.P.find(p=>p&&p.ws===ws),v=+m.v;if(p&&v>=0&&v<=1)p.ratio=v}
+  else if(['ally','allyReply','break','gift','chat','emoji'].includes(m.t)&&r&&r.P&&(r.phase==='play'||r.phase==='spawn')){const p=r.P.find(p=>p&&p.ws===ws);if(p)r.dip(p,m)}
+  else if(m.t==='mute'){if(!ws.muted)ws.muted=new Set();const id=m.id|0;if(m.on&&ws.muted.size<100)ws.muted.add(id);else ws.muted.delete(id)}
   else if(m.t==='boat'&&r&&r.phase==='play'){const p=r.P.find(p=>p&&p.ws===ws);if(p)r.launchBoat(p,m.k|0,+m.ratio)}
   else if(m.t==='warship'&&r&&r.phase==='play'){const p=r.P.find(p=>p&&p.ws===ws);if(p)r.buyWarship(p,m.k|0)}
   else if(m.t==='build'&&r&&r.phase==='play'){const p=r.P.find(p=>p&&p.ws===ws);if(p)r.build(p,m.type,m.k)}
@@ -183,4 +223,4 @@ setInterval(()=>{
 },1000);
 setInterval(()=>{for(const ws of wss.clients){if(!ws.alive)return ws.terminate();ws.alive=false;ws.ping()}},25000);
 if(require.main===module)server.listen(process.env.PORT||3000,()=>console.log('Flocko Wars sur le port',process.env.PORT||3000,'-',LAND,'tuiles de terre'));
-else module.exports={Room,mk,land,rel,coast,W,N,LAND,server,wss,TERR,maxPop,bfs,wc,wkOf,wsz};
+else module.exports={Room,mk,land,rel,coast,W,N,LAND,server,wss,TERR,maxPop,bfs,wc,wkOf,wsz,ALLY,TRAITOR};

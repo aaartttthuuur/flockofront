@@ -31,11 +31,15 @@ header h1{font-size:1.15rem;margin:0}
 input[type=range]{accent-color:var(--accent);width:130px}
 main{flex:1;display:flex;min-height:0}
 #wrap{flex:1;min-width:0;position:relative}
+#feed{position:absolute;top:8px;left:8px;max-width:60%;pointer-events:none;font-size:.85rem;display:flex;flex-direction:column;gap:2px;z-index:4}
+#feed div{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px;opacity:.93}
+.row[data-id]{cursor:pointer}.acts{display:flex;flex-direction:column;gap:4px;margin:2px 0 8px 18px}.acts button{font-size:.8rem;padding:4px 8px;text-align:left}
+#emo{display:flex;flex-wrap:wrap;gap:2px;margin-bottom:6px}#emo button{padding:2px 5px;font-size:1rem}
 #toast{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:6px 12px;border-radius:8px;z-index:6;max-width:90%}
 #menu{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px}
 #menu button{text-align:left}#menu button:disabled{opacity:.45;cursor:not-allowed}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
-aside{width:210px;padding:12px;background:var(--panel);border-left:1px solid var(--line);overflow:auto}
+aside{width:230px;padding:12px;background:var(--panel);border-left:1px solid var(--line);overflow:auto}
 aside h2{margin:0 0 8px}
 .row{display:flex;align-items:center;gap:6px;margin:4px 0;font-size:.88rem}
 .row .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -78,12 +82,13 @@ aside h2{margin:0 0 8px}
 <button class="alt" id="boat" title="Raccourci : B">Bateau</button>
 <button class="alt" id="quit">Quitter</button>
 </header>
-<main><div id="wrap"><canvas id="c" aria-label="Carte du monde"></canvas><div id="menu" class="hide"></div><div id="toast" class="hide" role="status"></div></div><aside><h2>Classement</h2><div id="lb"></div></aside></main>
+<main><div id="wrap"><canvas id="c" aria-label="Carte du monde"></canvas><div id="menu" class="hide"></div><div id="toast" class="hide" role="status"></div><div id="feed" aria-live="polite"></div></div><aside><h2>Classement</h2><div id="lb"></div><h2 style="margin-top:14px">Diplomatie</h2><div id="dip"></div><h2 style="margin-top:14px">Chat</h2><div id="emo"></div><input id="chat" type="text" maxlength="80" placeholder="Message… (Entrée)" autocomplete="off"></aside></main>
 <div id="msg" class="hide"><div><h2 id="mt"></h2><button id="again">Retour au salon</button></div></div>
 </section>
 
 <script>
 const $=id=>document.getElementById(id),esc=s=>s.replace(/[<>&"]/g,'');
+let dip={al:[],inc:[],out:[]},muted=new Set(),sel=0,feedL=[];const EMO=['👍','👎','🤝','😂','😡','😱','🙏','👋','🔥','💀','🎉','❓'];
 let deep,ships=[],boatMode=false,tt,structs=new Map(),costs=[120,150,100,200,250],coast,myGold=0,rel,ws,MAP,W,H,N,land,own,off,octx,img,rgb=[],names=[],stats=[],you=0,phase='',left=0,prot=0,dirty=true,view={s:1,x:0,y:0},cache={};
 const SH=[1,.9,.76],hsl=(h,s,l)=>{s/=100;l/=100;const f=n=>{const k=(n+h/30)%12,a=s*Math.min(l,1-l);return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1))))};return[f(0),f(8),f(4)]};
 const css=v=>{const c=getComputedStyle(document.documentElement).getPropertyValue(v).trim();return[1,3,5].map(i=>parseInt(c.slice(i,i+2),16))};
@@ -123,8 +128,12 @@ function msg(m){
   $('plist').innerHTML=m.players.map(p=>`<span class="chip">${esc(p)}</span>`).join('');$('go').classList.toggle('hide',!(m.host&&m.code))}
  else if(m.t==='err'){$('err').textContent=m.msg;toast(m.msg)}
  else if(m.t==='note')toast(m.msg)
+ else if(m.t==='dip'){dip=m;renderDip();if(stats.length)hud()}
+ else if(m.t==='chat')feed('<b>'+esc(names[m.from]||'?')+'</b> : '+esc(m.text))
+ else if(m.t==='emoji')feed('<b>'+esc(names[m.from]||'?')+'</b> '+EMO[m.e])
+ else if(m.t==='ev')feed(esc(m.msg))
  else if(m.t==='ships'){ships=m.s;dirty=true}
- else if(m.t==='start'){you=m.you;names=[];rgb=[];stats=[];structs.clear();ships=[];menu(0);m.players.forEach(p=>names[p.id]=p.name);own.fill(0);paintAll();phase='spawn';left=m.left/10;
+ else if(m.t==='start'){you=m.you;names=[];rgb=[];stats=[];structs.clear();ships=[];menu(0);dip={al:[],inc:[],out:[]};muted.clear();sel=0;feedL=[];renderFeed();renderDip();m.players.forEach(p=>names[p.id]=p.name);own.fill(0);paintAll();phase='spawn';left=m.left/10;
   $('tw').value=50;$('twv').textContent='50 %';show('game');$('msg').classList.add('hide');fit();view.t=Date.now()}
  else if(m.t==='phase'){phase=m.phase;prot=Date.now()+(m.prot||0)*1000;$('st').textContent=''}
  else if(m.t==='stats'){stats=m.p;hud()}
@@ -137,8 +146,26 @@ function bin(b){const w=css('--water'),l=css('--land');
  else if(b[0]===1){const v=new DataView(b.buffer,b.byteOffset);for(let i=1;i+2<b.length;i+=3){const k=v.getUint16(i,true);own[k]=b[i+2];paint(k,w,l)}dirty=true}}
 function hud(){const total=MAP.land,me=stats.find(s=>s[0]===you);
  if(me){$('tr').textContent=me[1];$('wk').textContent=me[2];$('gd').textContent=me[3];myGold=me[3];$('pp').textContent=(me[1]+me[2])+' / '+me[6];$('ti').textContent=(me[4]/total*100).toFixed(1)}
- const row=s=>`<div class="row${s[5]?'':' dead'}${s[0]===you?' me':''}"><span class="sw" style="background:rgb(${colorOf(s[0])})"></span><span class="n">${esc(names[s[0]]||'')}</span><span style="margin-left:auto">${(s[4]/total*100).toFixed(0)} %</span></div>`;
- const so=[...stats].sort((a,b)=>b[4]-a[4]),top=so.slice(0,8);$('lb').innerHTML=top.map(row).join('')+(me&&!top.includes(me)?'<hr>'+row(me):'')}
+ const row=s=>{const id=s[0],al=dip.al.find(a=>a[0]===id),inc=dip.inc.includes(id),out=dip.out.includes(id),b=`data-id="${id}"`;
+ let h=`<div class="row${s[5]?'':' dead'}${id===you?' me':''}" ${b}><span class="sw" style="background:rgb(${colorOf(id)})"></span><span class="n">${esc(names[id]||'')}${al?' 🤝':''}${s[7]?' ⚠':''}${inc?' ✉':''}${muted.has(id)?' 🔇':''}</span><span style="margin-left:auto">${(s[4]/total*100).toFixed(0)} %</span></div>`;
+ if(sel===id&&id!==you&&s[5])h+=`<div class="acts">${al?`<button data-a="break" ${b}>Rompre (traître 5 min)</button><button data-a="gt" ${b}>Don 25 % troupes</button><button data-a="gg" ${b}>Don 25 % or</button>`:out?'<button disabled>Demande envoyée</button>':inc?`<button data-a="acc" ${b}>Accepter</button><button data-a="ref" ${b}>Refuser</button>`:`<button data-a="ally" ${b}>Proposer une alliance</button>`}<button data-a="mute" ${b}>${muted.has(id)?'Réactiver le son':'Muet'}</button></div>`;
+ return h};
+ $('lb').innerHTML=[...stats].sort((a,b)=>b[4]-a[4]).map(row).join('')}
+function renderDip(){const f=[];for(const id of dip.inc)f.push(`<div class="row">${esc(names[id]||'')} propose une alliance <button data-a="acc" data-id="${id}">Oui</button><button data-a="ref" data-id="${id}">Non</button></div>`);
+ for(const[id,s]of dip.al)f.push(`<div class="row">🤝 ${esc(names[id]||'')} · ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}</div>`);
+ $('dip').innerHTML=f.join('')||'<p style="font-size:.8rem;opacity:.75;margin:0">Clique sur un joueur du classement pour proposer une alliance, donner des troupes ou de l’or, ou le mettre en sourdine.</p>'}
+function renderFeed(){$('feed').innerHTML=feedL.map(m=>`<div>${m}</div>`).join('')}
+function feed(m){feedL.push(m);if(feedL.length>6)feedL.shift();renderFeed();setTimeout(()=>{feedL.shift();renderFeed()},12000)}
+function dipAct(b){const a=b.dataset.a,id=+b.dataset.id;
+ if(a==='ally')send({t:'ally',to:id});else if(a==='break')send({t:'break',to:id});
+ else if(a==='gt')send({t:'gift',to:id,kind:'troops',pct:.25});else if(a==='gg')send({t:'gift',to:id,kind:'gold',pct:.25});
+ else if(a==='acc'||a==='ref')send({t:'allyReply',from:id,accept:a==='acc'});
+ else if(a==='mute'){const on=!muted.has(id);on?muted.add(id):muted.delete(id);send({t:'mute',id,on});hud()}}
+['lb','dip'].forEach(i=>$(i).addEventListener('pointerdown',e=>{const b=e.target.closest('button[data-a]');if(b&&!b.disabled){dipAct(b);return}
+ const r=e.target.closest('.row[data-id]');if(r&&i==='lb'){const id=+r.dataset.id;sel=sel===id?0:id;hud()}}));
+$('emo').innerHTML=EMO.map((e,i)=>`<button class="alt" data-e="${i}" aria-label="Emoji ${e}">${e}</button>`).join('');
+$('emo').addEventListener('pointerdown',e=>{const b=e.target.closest('button[data-e]');if(b)send({t:'emoji',e:+b.dataset.e})});
+$('chat').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.value.trim()){send({t:'chat',text:e.target.value});e.target.value=''}});
 
 const cv=$('c'),ctx=cv.getContext('2d');
 function resize(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;if(!r.width)return false;if(cv.width!==(r.width*d|0)||cv.height!==(r.height*d|0)){cv.width=r.width*d|0;cv.height=r.height*d|0;dirty=true}return true}
